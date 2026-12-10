@@ -11,9 +11,9 @@ Qz-GTNH 是 Qz 生态面向 GTNH 的统一安装入口，按 GTNH 版本提供 Q
 
 ## 职责
 
-`combinations/<GTNH版本>.json` 决定目标版本、组合修订、项目版本、固定下载地址及 SHA256。UILib 使用其 Forge 1.7.10 完整安装 ZIP 提供运行文件与许可；必需 Jar 显式选择，其他资源和许可保留。
+`combinations/<GTNH版本>.json` 固定目标版本、上游项目版本、下载地址及 SHA256。自身修订只由 `gtnh-<GTNH版本>-r<修订>` Git 标签决定。UILib 使用其 Forge 1.7.10 完整安装 ZIP 提供运行文件与许可；必需 Jar 显式选择，其他资源和许可保留。
 
-`tools/bundle.py` 校验清单并构建 `build/dist/qz-gtnh-<GTNH版本>-r<修订>.zip`。下载及缓存均核对 SHA256；清单字段、下载失败、摘要不符、归档路径越界或输出冲突使构建失败。ZIP 包含 `mods/`、组合清单、逐文件摘要与安装说明，文件顺序和时间戳固定。
+`tools/bundle.py` 从 Git 派生构建版本并输出对应 ZIP。标签后的提交、未打标签和未提交修改使用开发版本；未提交修改带内容指纹。下载及缓存均核对 SHA256；清单字段、下载失败、摘要不符、归档路径越界或输出冲突使构建失败。ZIP 包含 `mods/`、带构建版本和源码提交的组合清单、逐文件摘要与安装说明，文件顺序和时间戳固定。
 
 安装包仅补充选定 GTNH 实例。使用者备份实例，移除旧 Qz-Miner、UILib、Compat 及旧拆分运行件后，将内容合并到实例目录；保留整合包的 Java 与 UniMixins 等运行依赖。客户端与服务端使用同一组合。
 
@@ -31,6 +31,8 @@ Qz-GTNH 是 Qz 生态面向 GTNH 的统一安装入口，按 GTNH 版本提供 Q
 
 ```text
 python tools/bundle.py check
+python tools/bundle.py version --target 2.9.0
+python tools/bundle.py verify-release --target 2.9.0
 python tools/bundle.py build
 python tools/bundle.py build --target 2.9.0-RC-2
 ```

@@ -79,7 +79,7 @@ RC2 按表格另一行操作：宿主文件是 `qz_uilib-5.0.0-beta4.jar`，Comp
 | **Minecraft 宿主** | 把 UILib 接入游戏 | 用完整 ZIP 里的 `qz_uilib-版本.jar`，它还需要同包的 Core 和字体适配库。 |
 | **Compat** | 让 UILib 配合 GTNH 里的其他模组工作 | 按上表另装 Compat。当前 GTNH 组合需要它。 |
 
-Core、Platform、Minecraft 按同一个 UILib 版本配套，完整 ZIP 已经把它们组合好。**玩家下载表格中的 Minecraft 完整 ZIP，再加 Compat，就能拿齐当前 GTNH 组合需要的 UILib 文件。**
+Core、Platform、Minecraft 分别维护版本，完整 ZIP 按已验证的组合装配。**玩家下载表格中的 Minecraft 完整 ZIP，再加 Compat，就能拿齐当前 GTNH 组合需要的 UILib 文件。**
 
 如果打开上游发布页看见很多附件，按名字区分：
 
