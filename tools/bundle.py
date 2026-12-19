@@ -12,7 +12,9 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+GITHUB = "https://github.com/QuanhuZeYu"
 REPOSITORIES = {"miner": "Qz-Miner", "uilib": "Qz-UILib", "compat": "Qz-UILib-Compat"}
+VERSION = r"[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?"
 
 
 def sha256(data):
@@ -20,7 +22,9 @@ def sha256(data):
 
 
 def git_output(*arguments):
-    result = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    # 版本和下载表都取本地 Git 事实，部分检出缺对象时也不隐式访问远端。
+    result = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
     return result.returncode, result.stdout, result.stderr
 
 
@@ -86,6 +90,7 @@ def verify_release(info, expected=None):
     if expected and info["tag"] != expected:
         raise ValueError("发布输入与构建标签不一致：" + expected + " / " + info["tag"])
 
+
 def asset_name(project, version):
     return {
         "miner": f"qz_miner-{version}.jar",
@@ -94,26 +99,34 @@ def asset_name(project, version):
     }[project]
 
 
-def load_combination(path):
-    data = json.loads(path.read_text(encoding="utf-8"))
+def asset_url(project, version):
+    if not re.fullmatch(VERSION, version):
+        raise ValueError(f"项目须固定精确版本：{project}")
+    return f"{GITHUB}/{REPOSITORIES[project]}/releases/download/{version}/{asset_name(project, version)}"
+
+
+def validate_combination(data, target):
     if data["schemaVersion"] != 1 or data["minecraft"] != "1.7.10":
-        raise ValueError(f"不支持的组合格式：{path.name}")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", data["gtnh"]) or path.stem != data["gtnh"]:
-        raise ValueError(f"GTNH 版本与文件名不一致：{path.name}")
-    if "revision" in data:
-        raise ValueError("组合修订由 Git 标签决定，请移除源清单中的 revision")
+        raise ValueError(f"不支持的组合格式：{target}")
+    if not re.fullmatch(VERSION, target) or target != data["gtnh"]:
+        raise ValueError(f"GTNH 版本与文件名不一致：{target}.json")
     artifacts = data["artifacts"]
     if len(artifacts) != len(REPOSITORIES) or {a["project"] for a in artifacts} != set(REPOSITORIES):
         raise ValueError("组合须各包含一份 Miner、UILib、Compat")
     for artifact in artifacts:
         project, version = artifact["project"], artifact["version"]
-        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
-            raise ValueError(f"项目须固定精确版本：{project}")
-        expected = f"https://github.com/QuanhuZeYu/{REPOSITORIES[project]}/releases/download/{version}/{asset_name(project, version)}"
+        expected = asset_url(project, version)
         if artifact["url"] != expected or artifact["format"] != ("zip" if project == "uilib" else "jar"):
             raise ValueError(f"项目版本、来源或制品格式不一致：{project}")
         if not re.fullmatch(r"[a-f0-9]{64}", artifact["sha256"]):
             raise ValueError(f"SHA256 格式错误：{project}")
+
+
+def load_combination(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    validate_combination(data, path.stem)
+    if "revision" in data:
+        raise ValueError("组合修订由 Git 标签决定，请移除源清单中的 revision")
     info = version_info(data)
     data["revision"] = info["bundleRevision"]
     data["version"] = info["version"]
@@ -121,17 +134,22 @@ def load_combination(path):
     return data
 
 
-def download(artifact):
+def download(artifact, *, offline):
     cache = ROOT / "build/cache" / (artifact["sha256"] + "." + artifact["format"])
-    if cache.exists():
+    cached = cache.is_file()
+    if cached:
         content = cache.read_bytes()
     else:
+        if offline:
+            name = asset_name(artifact["project"], artifact["version"])
+            raise ValueError(f"离线构建缺少 {name}，请先联网构建以填充 {cache}")
         request = urllib.request.Request(artifact["url"], headers={"User-Agent": "Qz-GTNH"})
         with urllib.request.urlopen(request, timeout=60) as response:
             content = response.read()
     if sha256(content) != artifact["sha256"]:
-        raise ValueError(f"制品 SHA256 不符：{artifact["url"]}")
-    if not cache.exists():
+        source = cache if cached else artifact["url"]
+        raise ValueError(f"制品 SHA256 不符：{source}")
+    if not cached:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_bytes(content)
     return content
@@ -147,10 +165,10 @@ def add_file(files, name, content):
     files[name] = content
 
 
-def install_files(combination):
+def install_files(combination, *, offline):
     files = {}
     for artifact in combination["artifacts"]:
-        content = download(artifact)
+        content = download(artifact, offline=offline)
         if artifact["format"] == "jar":
             with zipfile.ZipFile(io.BytesIO(content)) as jar:
                 if jar.testzip() is not None:
@@ -192,8 +210,8 @@ def tag_name(combination):
     return combination["version"]
 
 
-def build(combination):
-    files = install_files(combination)
+def build(combination, *, offline):
+    files = install_files(combination, offline=offline)
     manifest = (json.dumps(combination, ensure_ascii=False, indent=2) + chr(10)).encode("utf-8")
     add_file(files, "combination.json", manifest)
     add_file(files, "LICENSE", (ROOT / "LICENSE").read_bytes())
@@ -206,7 +224,6 @@ def build(combination):
         + "\n"
         "沿用目标 GTNH 整合包的 Java、UniMixins 与其他原有依赖，客户端与服务端使用同一组合。\n"
         "文件摘要见 files.sha256，来源与精确版本见 combination.json。\n"
-        "已验证制品来源及打包完整性；目标版本游戏启动、联机和渲染待实机验证。\n"
     )
     add_file(files, "INSTALL.txt", instructions.encode("utf-8"))
     checksums = "".join(f"{sha256(files[name])}  {name}\n" for name in sorted(files))
@@ -235,6 +252,7 @@ def main():
     parser.add_argument("command", choices=("check", "build", "version", "verify-release"))
     parser.add_argument("--target", default="all", help="GTNH 版本，默认 all")
     parser.add_argument("--expect-tag", help="发布时核对精确 annotated 标签")
+    parser.add_argument("--offline", action="store_true", help="只从本地缓存读取并校验制品")
     args = parser.parse_args()
     paths = sorted((ROOT / "combinations").glob("*.json"))
     selected = [p for p in paths if args.target == "all" or p.stem == args.target]
@@ -250,8 +268,11 @@ def main():
         else:
             print(f"清单有效：{tag_name(combination)}")
         if args.command == "build":
-            build(combination)
+            build(combination, offline=args.offline)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as error:
+        raise SystemExit(str(error)) from error

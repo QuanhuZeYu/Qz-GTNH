@@ -37,6 +37,10 @@ python tools/bundle.py build
 python tools/bundle.py build --target 2.9.0-RC-2
 ```
 
-安装包、组合清单和 SHA256 输出到 `build/dist/`；下载缓存放在 `build/cache/`。所有下载及缓存均核对摘要，宿主、Core、字体适配与 Compat 的关键类在打包时校验。
+安装包、组合清单和 SHA256 输出到 `build/dist/`，下载缓存放在 `build/cache/`。`python tools/bundle.py build --offline` 仅使用本地缓存，缺少制品或摘要不符时报告对应文件并停止。两种构建都会校验摘要及宿主、Core、字体适配与 Compat 的关键类。
 
 发布时创建并推送对应修订的 annotated tag，再运行 Release 工作流，填写目标、标签及 `PUBLISH <tag>`。上游项目继续独立维护版本与发布。
+
+## 首页下载表
+
+确认附件公开后，更新[安装组合](../installations.json)，运行 `python tools/guide.py`。矿工及运行库版本从指定标签的组合清单读取，建筑师主模组和两个扩展共用同一版本。用 `python tools/guide.py --check` 在本地核对首页，需检出对应标签。
