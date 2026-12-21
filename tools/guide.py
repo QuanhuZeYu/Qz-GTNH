@@ -4,54 +4,100 @@ import argparse
 import json
 import re
 
-from bundle import GITHUB, ROOT, VERSION, asset_url, git_output, validate_combination
+from bundle import (BUNDLE_TAG, GITHUB, ROOT, VERSION, asset_url, git_output,
+                    validate_combination, validate_compatibility)
 
 START = "<!-- qz:downloads -->"
 END = "<!-- /qz:downloads -->"
 
 
-def bundle_row(tag):
-    # 下载表只引用已经公开的包，当前工作树的清单可能正在准备下一版。
-    match = re.fullmatch(rf"gtnh-({VERSION})-r([1-9][0-9]*)", tag)
-    if not match or git_output("cat-file", "-t", "refs/tags/" + tag)[1].strip() != "tag":
-        raise ValueError(f"缺少有效的本地组合标签：{tag}")
-    target, revision = match.groups()
-    code, content, _ = git_output("show", f"refs/tags/{tag}:combinations/{target}.json")
+def tagged_json(tag, object_id, path):
+    code, content, _ = git_output("show", f"{object_id}:{path}")
     if code:
-        raise ValueError(f"标签 {tag} 中缺少 {target} 的组合清单")
-    data = json.loads(content)
-    validate_combination(data, target)
-    if "revision" in data and data["revision"] != int(revision):
-        raise ValueError(f"清单修订与标签不一致：{tag}")
+        raise ValueError(f"标签 {tag} 中缺少 {path}")
+    return json.loads(content)
+
+
+def read_bundle(tag):
+    match = re.fullmatch(BUNDLE_TAG, tag)
+    if not match:
+        raise ValueError(f"组合标签格式无效：{tag}")
+    target, revision, beta = match.groups()
+    # 组合与兼容范围都取自同一附注标签，工作树可能已在准备下一版。
+    code, reference, _ = git_output("rev-parse", "--verify", f"refs/tags/{tag}^{{tag}}")
+    if code:
+        raise ValueError(f"缺少有效的本地组合标签：{tag}")
+    object_id = reference.strip()
+    data = tagged_json(tag, object_id, f"combinations/{target}.json")
+    validate_combination(data, target, tag=tag)
     versions = {a["project"]: a["version"] for a in data["artifacts"]}
-    bundle = f"{GITHUB}/Qz-GTNH/releases/download/{tag}/qz-{tag}.zip"
-    miner = f"{GITHUB}/Qz-Miner/releases/tag/{versions['miner']}"
-    links = f"[矿工组合包 r{revision}]({bundle}) · [矿工 {versions['miner']}]({miner})"
-    return target, links, versions
+    targets = None
+    if beta:
+        targets = validate_compatibility(tagged_json(tag, object_id, "compatibility.json"), target)
+    return target, revision, versions, targets
+
+
+def beta_table(bundle, versions, targets):
+    stable = [version for version in targets if "-" not in version]
+    previews = [version for version in targets if "-" in version]
+    if not stable:
+        raise ValueError("通用包的兼容清单缺少 GTNH 正式版")
+    stable.sort(key=lambda version: tuple(map(int, version.split("."))))
+    span = stable[0] if len(stable) == 1 else f"{stable[0]}–{stable[-1]}"
+    filename = bundle.rsplit("/", 1)[-1]
+    lines = [
+        f"| 通用 Beta 整包 | [{filename}]({bundle}) |",
+        "| --- | --- |",
+        f"| GTNH 正式版 | {span} |",
+    ]
+    if previews:
+        lines.append(f"| GTNH 预览版 | {'、'.join(previews)} |")
+
+    def link(project, label, suffix=""):
+        version = versions[project]
+        return f"[{label} {version}{suffix}]({asset_url(project, version)})"
+
+    lines.extend([
+        f"| 单独下载 | {link('miner', '矿工')} · {link('architect', '建筑师')} |",
+        f"| 建筑师选装 | {link('architect-gtnh', '工业扩展')} · {link('architect-building', '建筑扩展')} |",
+        f"| 配套运行库 | {link('uilib', 'UILib', ' ZIP')} · {link('compat', 'Compat', ' JAR')} |",
+    ])
+    return "\n".join(lines)
 
 
 def architect_row(entry):
     target, version, extension = entry["gtnh"], entry["version"], entry["extensions"]
     if not all(re.fullmatch(VERSION, value) for value in (target, version, extension)):
         raise ValueError("请指定建筑师、内容扩展和 GTNH 的精确版本")
-    host = f"{GITHUB}/Qz-Architect-Minecraft/releases/download/{version}"
-    extensions = f"{GITHUB}/Qz-Architect-GTNH/releases/download/{extension}"
-    links = (f"[建筑师 {version}]({host}/qz_architect-{version}.jar)"
-             f" · [工业扩展 {extension}]({extensions}/qz_architect_gtnh-{extension}.jar)"
-             f" · [建筑扩展 {extension}]({extensions}/qz_architect_building-{extension}.jar)")
+    links = (f"[建筑师 {version}]({asset_url('architect', version)})"
+             f" · [工业扩展 {extension}]({asset_url('architect-gtnh', extension)})"
+             f" · [建筑扩展 {extension}]({asset_url('architect-building', extension)})")
     return target, links, entry
 
 
 def downloads():
     catalog = json.loads((ROOT / "installations.json").read_text(encoding="utf-8"))
-    rows = [bundle_row(tag) for tag in catalog["bundles"]]
+    sections = []
+    rows = []
+    for tag in catalog["bundles"]:
+        target, revision, versions, targets = read_bundle(tag)
+        bundle = f"{GITHUB}/Qz-GTNH/releases/download/{tag}/qz-{tag}.zip"
+        if targets is not None:
+            sections.append(beta_table(bundle, versions, targets))
+            continue
+        miner = f"{GITHUB}/Qz-Miner/releases/tag/{versions['miner']}"
+        links = f"[矿工组合包 r{revision}]({bundle}) · [矿工 {versions['miner']}]({miner})"
+        rows.append((target, links, versions))
+    if sections:
+        sections.append("### 早期组合")
     rows.append(architect_row(catalog["architect"]))
     lines = ["| GTNH | 模组下载 | UILib 完整包 · Forge 1.7.10 | Compat |", "| --- | --- | --- | --- |"]
     for target, links, versions in sorted(rows, key=lambda row: row[0]):
         uilib, compat = versions["uilib"], versions["compat"]
         lines.append(f"| {target} | {links} | [{uilib} ZIP]({asset_url('uilib', uilib)}) "
                      f"| [{compat} JAR]({asset_url('compat', compat)}) |")
-    return "\n".join(lines)
+    sections.append("\n".join(lines))
+    return "\n\n".join(sections)
 
 
 def main():

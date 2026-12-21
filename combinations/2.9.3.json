@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "channel": "beta",
+  "minecraft": "1.7.10",
+  "gtnh": "2.9.3",
+  "artifacts": [
+    {
+      "project": "miner",
+      "version": "5.6.0-beta1",
+      "url": "https://github.com/QuanhuZeYu/Qz-Miner/releases/download/5.6.0-beta1/qz_miner-5.6.0-beta1.jar",
+      "sha256": "745f074569cb2beea18540d0449a85b300dca2f74747fd575e8ca79514ed8f1d",
+      "format": "jar"
+    },
+    {
+      "project": "uilib",
+      "version": "5.0.0-beta8",
+      "url": "https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta8/qz-uilib-minecraft-5.0.0-beta8-1.7.10.zip",
+      "sha256": "94ac74b79593077e474d024c1658ce01d87b60228e5cf3c5fbb5cb0b157fe028",
+      "format": "zip"
+    },
+    {
+      "project": "compat",
+      "version": "1.0.0-beta5",
+      "url": "https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta5/qz_uilib_compat-1.0.0-beta5.jar",
+      "sha256": "3f9c3a1e6ff51d99f26d3b51a0807b33df48071b8192688b7d090aca377c60fc",
+      "format": "jar"
+    },
+    {
+      "project": "architect",
+      "version": "0.1.0-beta4",
+      "url": "https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta4/qz_architect-0.1.0-beta4.jar",
+      "sha256": "29e7ea75b969e763104a281b1a71914c96e1b13020c6bbf46d4583362312ed7d",
+      "format": "jar"
+    },
+    {
+      "project": "architect-gtnh",
+      "version": "0.1.0-beta3",
+      "url": "https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/download/0.1.0-beta3/qz_architect_gtnh-0.1.0-beta3.jar",
+      "sha256": "7fe14f219717083e1f8869e10fe0bda32155982d5e437302b56ab4868f3c22c3",
+      "format": "jar"
+    },
+    {
+      "project": "architect-building",
+      "version": "0.1.0-beta3",
+      "url": "https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/download/0.1.0-beta3/qz_architect_building-0.1.0-beta3.jar",
+      "sha256": "c2a659274064ab44bffacc92825e4cde8f0c84cc285fb899eb548323db37203f",
+      "format": "jar"
+    }
+  ]
+}

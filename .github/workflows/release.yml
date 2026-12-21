@@ -6,7 +6,7 @@ on:
       target:
         description: GTNH 目标版本
         type: choice
-        options: [2.9.0-RC-2, 2.9.0]
+        options: [2.9.3, 2.9.0-RC-2, 2.9.0]
         required: true
       tag:
         description: 已推送的 annotated tag
@@ -44,8 +44,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$CONFIRMATION" == "PUBLISH $RELEASE_TAG" ]]
-          [[ "$RELEASE_TAG" =~ ^gtnh-[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?-r[1-9][0-9]*$ ]]
+          [[ "$TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-RC-[1-9][0-9]*)?$ ]]
+          [[ "$RELEASE_TAG" =~ ^"gtnh-$TARGET-r"[1-9][0-9]*(-beta[1-9][0-9]*)?$ ]]
           [[ "$(git cat-file -t "refs/tags/$RELEASE_TAG")" == tag ]]
+          echo "TAG_OBJECT=$(git rev-parse "refs/tags/$RELEASE_TAG")" >> "$GITHUB_ENV"
           RELEASE_SHA=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
           git checkout --detach "$RELEASE_SHA"
           echo "RELEASE_SHA=$RELEASE_SHA" >> "$GITHUB_ENV"
@@ -58,16 +60,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$TARGET" == *-RC-* ]]; then
+          BUNDLE_NAME="qz-$RELEASE_TAG.zip"
+          echo "BUNDLE_NAME=$BUNDLE_NAME" >> "$GITHUB_ENV"
+          if [[ "$RELEASE_TAG" =~ -beta([1-9][0-9]*)$ ]]; then
+            BETA_NUMBER="${BASH_REMATCH[1]}"
+            SPAN=$(jq -er '[.supportedGtnh[] | select(contains("-") | not)] | first + "–" + last' "build/dist/qz-$RELEASE_TAG.json")
+            echo "TITLE=GTNH $SPAN · Qz 通用包 Beta $BETA_NUMBER" >> "$GITHUB_ENV"
+            echo "BUNDLE_LABEL=下载 GTNH $SPAN 通用包.zip" >> "$GITHUB_ENV"
+            {
+              printf '**[下载 GTNH %s 通用包 · Beta %s](%s/%s/releases/download/%s/%s)**\n\n' "$SPAN" "$BETA_NUMBER" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$BUNDLE_NAME"
+              printf '包含矿工、建筑师、工业和建筑扩展，以及配套的 UILib 和 Compat。[适配清单](%s/%s/blob/%s/compatibility.json)中的正式版与预览版共用这一包。\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$RELEASE_TAG"
+              printf '**从矿工 5.5.x 升级**时，首次启动前请分别检查客户端和服务端的 `config/qz_miner.yaml`。若 `client:` 下有 `objectGroups:`，请将该项和整段列表剪切到单独的文本文件，保留 `hudEnabled:` 等其他设置。旧分组会阻止启动，需要的联动请在新版设置中重新创建。\n\n'
+              printf '1. 关闭游戏和专服，移出旧版矿工、建筑师、扩展和 UILib 全套组件，保留整合包自带的 UniMixins。\n'
+              printf '2. 解压 ZIP，将 mods 里的全部 JAR 放入实例的 mods。联机时两端一起升级，矿工 5.5.x 和 5.6.x 不能混用。\n\n'
+              printf '建筑师从 2.9.0-beta-1 起支持独立格雷矿石，从 beta-3 起支持部分机器和管线。beta-3 与 RC-1 的 ME 输出总线和输出仓固定为 40 tick。无法还原的部件会跳过并保留材料。\n'
+            } > build/release-notes.md
+            exit 0
+          elif [[ "$TARGET" == *-RC-* ]]; then
             TARGET_LABEL="GTNH $TARGET 测试版"
           else
             TARGET_LABEL="GTNH $TARGET 正式版"
           fi
-          BUNDLE_FILES=(build/dist/*.zip)
-          BUNDLE_NAME="${BUNDLE_FILES[0]##*/}"
           BUNDLE_LABEL="下载：${TARGET_LABEL} · Qz 模组包.zip"
-          echo "TARGET_LABEL=$TARGET_LABEL" >> "$GITHUB_ENV"
-          echo "BUNDLE_NAME=$BUNDLE_NAME" >> "$GITHUB_ENV"
+          echo "TITLE=$TARGET_LABEL · Qz 模组包" >> "$GITHUB_ENV"
           echo "BUNDLE_LABEL=$BUNDLE_LABEL" >> "$GITHUB_ENV"
           {
             printf "**适用于%s的 Qz 系列模组包。**\n\n" "$TARGET_LABEL"
@@ -83,7 +98,31 @@ jobs:
           name: ${{ inputs.tag }}
           path: build/dist/*
           if-no-files-found: error
-      - name: 创建正式 Release
+      - name: 核对标签与三份附件后公开对应渠道的版本
         shell: bash
+        working-directory: build/dist
         run: |
-          gh release create "$RELEASE_TAG" "build/dist/$BUNDLE_NAME#$BUNDLE_LABEL" build/dist/*.json build/dist/*.sha256 --verify-tag --title "$TARGET_LABEL · Qz 模组包" --notes-file build/release-notes.md --latest=false
+          set -euo pipefail
+          base="qz-$RELEASE_TAG"
+          sha256sum --check "$base.sha256"
+          prerelease=$(jq -r '.channel == "beta"' "$base.json")
+          repo="repos/$GITHUB_REPOSITORY"
+          check_tag() {
+            [[ "$(gh api "$repo/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" == "$TAG_OBJECT" ]]
+          }
+          check_tag
+          gh release create "$RELEASE_TAG" "$BUNDLE_NAME#$BUNDLE_LABEL" "$base.json" "$base.sha256" \
+            --verify-tag --title "$TITLE" --notes-file ../release-notes.md \
+            --draft --prerelease="$prerelease" --latest=false
+          gh api "$repo/releases" | jq -e --arg tag "$RELEASE_TAG" --argjson beta "$prerelease" \
+            '[.[] | select(.tag_name == $tag)] | select(length == 1) | .[0] |
+             select(.draft and .prerelease == $beta and (.assets | length == 3))' > ../draft.json
+          for file in "$BUNDLE_NAME" "$base.json" "$base.sha256"; do
+            digest=$(sha256sum "$file" | cut -d ' ' -f1)
+            jq -e --arg name "$file" --arg digest "sha256:$digest" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' ../draft.json
+          done
+          check_tag
+          id=$(jq -er .id ../draft.json)
+          gh api --method PATCH "$repo/releases/$id" -F draft=false -F prerelease="$prerelease" \
+            -f make_latest=false --jq .html_url

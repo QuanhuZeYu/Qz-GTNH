@@ -10,12 +10,43 @@ import subprocess
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 GITHUB = "https://github.com/QuanhuZeYu"
-REPOSITORIES = {"miner": "Qz-Miner", "uilib": "Qz-UILib", "compat": "Qz-UILib-Compat"}
+MINER_PROJECTS = {"miner", "uilib", "compat"}
+
+
+class Mod(NamedTuple):
+    repository: str
+    mod_id: str
+    entry: str
+
+
+MODS = {
+    "miner": Mod("Qz-Miner", "qz_miner", "club/heiqi/qz_miner/MyMod.class"),
+    "uilib": Mod("Qz-UILib", "qz_uilib", "club/heiqi/uilib/UILib.class"),
+    "compat": Mod("Qz-UILib-Compat", "qz_uilib_compat", "club/heiqi/uilib/compat/CompatMod.class"),
+    "architect": Mod("Qz-Architect-Minecraft", "qz_architect", "club/heiqi/qz_architect/QzArchitect.class"),
+    "architect-gtnh": Mod("Qz-Architect-GTNH", "qz_architect_gtnh",
+                          "club/heiqi/qz_architect/gtnh/QzArchitectGtnh.class"),
+    "architect-building": Mod("Qz-Architect-GTNH", "qz_architect_building",
+                              "club/heiqi/qz_architect/building/QzArchitectBuilding.class"),
+}
+REPOSITORIES = {project: mod.repository for project, mod in MODS.items()}
 VERSION = r"[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?"
-UILIB_LIBRARIES = ("qz_uilib-core-java8.jar", "qz_uilib-font-adapter-java8.jar")
+BUNDLE_TAG = rf"gtnh-({VERSION})-r([1-9][0-9]*)(?:-beta([1-9][0-9]*))?"
+UILIB_LIBRARIES = {
+    "qz_uilib-core-java8.jar": "club/heiqi/uilib/ui/scene/text/font/FontTextService.class",
+    "qz_uilib-font-adapter-java8.jar": "club/heiqi/uilib/host/font/freetype/NativeFontService.class",
+}
+WORKSPACE_PROJECTS = {
+    "minecraft": ("uilib",),
+    "compat": ("compat",),
+    "miner": ("miner",),
+    "architect-minecraft": ("architect",),
+    "architect-gtnh": ("architect-gtnh", "architect-building"),
+}
 
 
 def sha256(data):
@@ -27,6 +58,20 @@ def git_output(*arguments):
     result = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                             env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
     return result.returncode, result.stdout, result.stderr
+
+
+def tag_revision(combination, tag, *, exact):
+    match = re.fullmatch(BUNDLE_TAG, tag)
+    if not match or match[1] != combination["gtnh"]:
+        raise ValueError(f"组合标签与目标版本不符：{tag}")
+    revision = int(match[2])
+    # 开发提交可以沿用前一渠道的祖先标签。精确发布与历史下载表都须匹配本次渠道。
+    if exact:
+        if (match[3] is not None) != (combination.get("channel") == "beta"):
+            raise ValueError(f"组合清单与标签的发布渠道不一致：{tag}")
+        if combination.get("revision", revision) != revision:
+            raise ValueError(f"清单修订与标签不一致：{tag}")
+    return revision
 
 
 def version_info(combination=None):
@@ -47,12 +92,12 @@ def version_info(combination=None):
         code, description, _ = git_output("describe", "--tags", "--long", "--abbrev=12", "--match", prefix + "[0-9]*")
         version = f"{prefix}0-dev-g{commit[:12]}"
         if code == 0:
-            match = re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*)-([0-9]+)-g([0-9a-f]+)", description.strip())
+            match = re.fullmatch(r"(.+)-([0-9]+)-g([0-9a-f]+)", description.strip())
             if match is None:
                 raise ValueError("组合标签格式无效：" + description.strip())
-            revision = int(match[1])
+            tag = match[1]
             distance = int(match[2])
-            tag = prefix + str(revision)
+            revision = tag_revision(combination, tag, exact=distance == 0)
             version = tag if distance == 0 else f"{tag}-{distance}-g{match[3]}"
     code, status, error = git_output("status", "--porcelain=v1", "-z", "--untracked-files=normal")
     if code != 0:
@@ -95,11 +140,13 @@ def verify_release(info, expected=None):
 
 
 def asset_name(project, version):
-    return {
-        "miner": f"qz_miner-{version}.jar",
-        "uilib": f"qz-uilib-minecraft-{version}-1.7.10.zip",
-        "compat": f"qz_uilib_compat-{version}.jar",
-    }[project]
+    if project == "uilib":
+        return f"qz-uilib-minecraft-{version}-1.7.10.zip"
+    return runtime_name(project, version)
+
+
+def runtime_name(project, version):
+    return f"{MODS[project].mod_id}-{version}.jar"
 
 
 def asset_url(project, version):
@@ -108,15 +155,37 @@ def asset_url(project, version):
     return f"{GITHUB}/{REPOSITORIES[project]}/releases/download/{version}/{asset_name(project, version)}"
 
 
-def validate_combination(data, target):
+def validate_compatibility(data, target=None):
+    versions = data["gtnh"]
+    if (data["minecraft"] != "1.7.10" or not isinstance(versions, list) or not versions
+            or not all(isinstance(v, str) and re.fullmatch(VERSION, v) for v in versions)
+            or len(versions) != len(set(versions))):
+        raise ValueError("请在 compatibility.json 指定不重复的 GTNH 完整版本号")
+    if target is not None and target not in versions:
+        raise ValueError(f"组合目标不在 compatibility.json 的适配范围内：{target}")
+    return versions
+
+
+def validate_combination(data, target, *, tag=None):
     if data["schemaVersion"] != 1 or data["minecraft"] != "1.7.10":
         raise ValueError(f"不支持的组合格式：{target}")
     if not re.fullmatch(VERSION, target) or target != data["gtnh"]:
         raise ValueError(f"GTNH 版本与文件名不一致：{target}.json")
+    if "channel" in data and data["channel"] != "beta":
+        raise ValueError(f"不支持的公开组合渠道：{data['channel']}")
+    if tag is not None:
+        tag_revision(data, tag, exact=True)
+    beta = data.get("channel") == "beta"
     artifacts = data["artifacts"]
-    if len(artifacts) != len(REPOSITORIES) or {a["project"] for a in artifacts} != set(REPOSITORIES):
-        raise ValueError("组合须各包含一份 Miner、UILib、Compat")
+    projects = set(REPOSITORIES) if beta else MINER_PROJECTS
+    versions = {a["project"]: a["version"] for a in artifacts}
+    if len(artifacts) != len(projects) or versions.keys() != projects:
+        raise ValueError("组合须各包含一份：" + "、".join(sorted(projects)))
+    if beta and versions["architect-gtnh"] != versions["architect-building"]:
+        raise ValueError("工业扩展和建筑扩展须来自同一次发布")
     for artifact in artifacts:
+        if set(artifact) != {"project", "version", "url", "sha256", "format"}:
+            raise ValueError("公开制品只接受项目、版本、下载地址、SHA256 和格式")
         project, version = artifact["project"], artifact["version"]
         expected = asset_url(project, version)
         if artifact["url"] != expected or artifact["format"] != ("zip" if project == "uilib" else "jar"):
@@ -130,6 +199,11 @@ def load_combination(path):
     validate_combination(data, path.stem)
     if "revision" in data:
         raise ValueError("组合修订由 Git 标签决定，请移除源清单中的 revision")
+    if data.keys() - {"schemaVersion", "minecraft", "gtnh", "channel", "artifacts"}:
+        raise ValueError("请只在源清单中指定目标、渠道和公开制品，适配范围从 compatibility.json 读取")
+    if data.get("channel") == "beta":
+        targets = json.loads((ROOT / "compatibility.json").read_text(encoding="utf-8"))
+        data["supportedGtnh"] = validate_compatibility(targets, data["gtnh"])
     info = version_info(data)
     data["revision"] = info["bundleRevision"]
     data["version"] = info["version"]
@@ -176,7 +250,7 @@ def install_files(combination, *, offline):
             add_file(files, "mods/" + asset_name(artifact["project"], artifact["version"]), content)
             continue
         # 复用上游完整安装包；显式约束运行 Jar，许可和其他随包文本一并保留。
-        expected_jars = {f"qz_uilib-{artifact['version']}.jar", *UILIB_LIBRARIES}
+        expected_jars = {runtime_name("uilib", artifact["version"]), *UILIB_LIBRARIES}
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             entries = [entry for entry in archive.infolist() if not entry.is_dir()]
             actual_jars = {entry.filename for entry in entries if entry.filename.lower().endswith(".jar")}
@@ -188,57 +262,65 @@ def install_files(combination, *, offline):
     return files
 
 
-def verify_runtime(files, combination):
+def runtime_requirements(combination):
     versions = {a["project"]: a["version"] for a in combination["artifacts"]}
-    compat = asset_name("compat", versions["compat"])
-    # Qz-Miner#259：主 Mod 齐全仍可能缺 Core，LWJGL3 binding 则由 Compat 提供。
-    required = {
-        f"qz_uilib-{versions['uilib']}.jar": "club/heiqi/uilib/UILib.class",
-        "qz_uilib-core-java8.jar": "club/heiqi/uilib/ui/scene/text/font/FontTextService.class",
-        "qz_uilib-font-adapter-java8.jar": "club/heiqi/uilib/host/font/freetype/NativeFontService.class",
-        compat: "club/heiqi/uilib/host/client/gl/Lwjgl3GlApi.class",
-    }
+    if combination.get("channel") == "local":
+        # 联调按工作站项目保存收据，两份扩展来自同一次构建。
+        versions["architect"] = versions.pop("architect-minecraft")
+        versions["architect-building"] = versions["architect-gtnh"]
+    projects = MODS if combination.get("channel") in ("local", "beta") else MINER_PROJECTS
+    # Qz-Miner#259：主模组齐全仍可能缺 Core。Compat 与独立库没有 mcmod.info，须核对实际服务类。
+    classes = {name: (entry,) for name, entry in UILIB_LIBRARIES.items()}
+    identities = {}
+    for project in projects:
+        mod = MODS[project]
+        version = versions[project]
+        name = runtime_name(project, version)
+        if project == "compat":
+            classes[name] = (mod.entry, "club/heiqi/uilib/host/client/gl/Lwjgl3GlApi.class")
+        else:
+            classes[name] = (mod.entry,)
+            identities[name] = (mod.mod_id, version, combination["minecraft"])
+    return classes, identities
+
+
+def verify_runtime(files, combination):
+    required, identities = runtime_requirements(combination)
     jars = {path.removeprefix("mods/"): data for path, data in files.items() if path.startswith("mods/")}
     missing = required.keys() - jars.keys()
     if missing:
         raise ValueError("缺少运行件：" + "、".join(sorted(missing)))
+    unexpected = jars.keys() - required.keys()
+    if unexpected:
+        raise ValueError("存在清单外的运行件：" + "、".join(sorted(unexpected)))
     for name, data in jars.items():
         with zipfile.ZipFile(io.BytesIO(data)) as jar:
             if jar.testzip() is not None:
                 raise ValueError(f"运行 Jar 内容损坏：{name}")
-            class_name = required.get(name)
-            if class_name and class_name not in jar.namelist():
-                raise ValueError(f"运行依赖缺失：{name} 须包含 {class_name}")
-            # Compat 与独立库没有 mcmod.info，已按收据、文件名及所需服务类核对。
-            if combination.get("channel") == "local" and name not in (compat, *UILIB_LIBRARIES):
+            for class_name in required[name]:
+                try:
+                    jar.getinfo(class_name)
+                except KeyError as error:
+                    raise ValueError(f"运行依赖缺失：{name} 须包含 {class_name}") from error
+            if name in identities:
                 entries = json.loads(jar.read("mcmod.info"))["modList"]
-                if not any(f"{item['modid']}-{item['version']}.jar" == name for item in entries):
-                    raise ValueError(f"运行 Jar 的模组 ID 或版本与安装清单不一致：{name}")
+                if not any((item["modid"], item["version"], item["mcversion"]) == identities[name] for item in entries):
+                    raise ValueError(f"运行 Jar 的模组 ID、版本或 Minecraft 版本与清单不一致：{name}")
 
 
 def local_combination(paths):
     from workspace import installations
 
     targets = json.loads((ROOT / "compatibility.json").read_text(encoding="utf-8"))
-    versions = targets["gtnh"]
-    if (targets["minecraft"] != "1.7.10" or not isinstance(versions, list) or not versions
-            or not all(re.fullmatch(VERSION, v) for v in versions) or len(versions) != len(set(versions))):
-        raise ValueError("请在 compatibility.json 指定不重复的 GTNH 完整版本号")
+    versions = validate_compatibility(targets)
     records, receipts = installations(paths)
-    mods = {
-        "minecraft": ("qz_uilib",),
-        "compat": ("qz_uilib_compat",),
-        "miner": ("qz_miner",),
-        "architect-minecraft": ("qz_architect",),
-        "architect-gtnh": ("qz_architect_gtnh", "qz_architect_building"),
-    }
     files = {}
     artifacts = []
-    for project, ids in mods.items():
+    for project, mods in WORKSPACE_PROJECTS.items():
         record = records[project]
         if not re.fullmatch(VERSION, record.version):
             raise ValueError(f"无效的联调版本：{project}")
-        names = [f"{mod}-{record.version}.jar" for mod in ids]
+        names = [runtime_name(mod, record.version) for mod in mods]
         if project == "minecraft":
             # 宿主联调清单还有验证模组及其媒体库，玩家只需同包的 Core 与字体库。
             names.extend(UILIB_LIBRARIES)
@@ -262,33 +344,46 @@ def local_combination(paths):
 
 def build(combination, *, offline):
     files = install_files(combination, offline=offline)
-    instructions = (
-        f"Qz-GTNH / GTNH {combination["gtnh"]} / {combination["version"]}\n\n"
-        "备份对应 GTNH 实例，移除旧 Qz-Miner、UILib、Compat 和旧拆分运行件，保留原配置。\n"
-        "将本包内容合并到实例的 .minecraft 目录；mods 内的全部 Jar 一起安装，upstream 保留上游说明。\n"
-    )
-    write_bundle(combination, files, ROOT / "build/dist", instructions)
+    write_bundle(combination, files, ROOT / "build/dist")
 
 
 def build_local(paths):
     combination, files = local_combination(paths)
-    instructions = (
-        f"Qz-GTNH 本地开发包 / {combination['version']}\n"
-        f"适配目标：GTNH {'、'.join(combination['gtnh'])}，共用一套文件。\n\n"
+    write_bundle(combination, files, ROOT / "build/local")
+
+
+def installation_notes(combination):
+    channel = combination.get("channel")
+    if channel is None:
+        return (
+            f"Qz-GTNH / GTNH {combination['gtnh']} / {combination['version']}\n\n"
+            "备份对应 GTNH 实例，移除旧 Qz-Miner、UILib、Compat 和旧拆分运行件，保留原配置。\n"
+            "将本包内容合并到实例的 .minecraft 目录，mods 内的全部 JAR 一起安装，upstream 保留上游说明。\n"
+        )
+    label = "本地开发包" if channel == "local" else "通用 Beta"
+    targets = combination["gtnh"] if channel == "local" else combination["supportedGtnh"]
+    return (
+        f"Qz-GTNH {label} / Minecraft {combination['minecraft']} / {combination['version']}\n"
+        f"适配目标：GTNH {'、'.join(targets)}，共用一套文件。\n\n"
         "关闭游戏和服务端，移出旧版矿工、建筑师及扩展、UILib、Compat 与旧拆分运行件，保留配置。\n"
         "把本包 mods 内的全部 JAR 放入实例的 mods 目录。\n"
-        "建筑师支持已识别的 GregTech 普通方块。独立矿石从 2.9.0-beta-1 起支持，机器和管线从 beta-3 起支持。\n"
-        "2.9.0-beta-3 至 RC-2 的 TecTech 末影流体盖板无法单独迁移频道。\n\n"
+        "联机时同步升级客户端和服务端。矿工 5.5.x 与 5.6.x 不能混用。\n"
+        "旧版 config/qz_miner.yaml 若含 client 下的 objectGroups，首次启动前请在两端移出该项及整个列表并另存。\n"
+        "旧分组会阻止启动，需要的联动请在新版设置中重新创建。\n"
+        "保留整合包自带的渲染组件和原生库。\n\n"
+        "建筑师支持已识别的 GregTech 普通方块。独立矿石从 2.9.0-beta-1 起支持，已适配的机器和管线从 beta-3 起支持。\n"
+        "2.9.0-beta-3 至 RC-2 的 TecTech 末影流体盖板按整台设备保存频道，无法单独迁移频道。\n"
+        "2.9.0-beta-3 和 RC-1 的 ME 输出总线与输出仓刷新间隔固定为 40 tick，RC-2 起可按蓝图还原。\n"
+        "刷新间隔无法还原或基础容量与标准设备不符时，施工会跳过该设备并保留材料。\n\n"
     )
-    write_bundle(combination, files, ROOT / "build/local", instructions)
 
 
-def write_bundle(combination, files, output, instructions):
+def write_bundle(combination, files, output):
     verify_runtime(files, combination)
     manifest = (json.dumps(combination, ensure_ascii=False, indent=2) + chr(10)).encode("utf-8")
     add_file(files, "combination.json", manifest)
     add_file(files, "LICENSE", (ROOT / "LICENSE").read_bytes())
-    instructions += (
+    instructions = installation_notes(combination) + (
         "必需运行文件（含独立 Core 与字体适配库）：\n"
         + "".join(f"- {name}\n" for name in sorted(files) if name.startswith("mods/"))
         + "\n"
