@@ -277,7 +277,8 @@ def build_local(paths):
         f"适配目标：GTNH {'、'.join(combination['gtnh'])}，共用一套文件。\n\n"
         "关闭游戏和服务端，移出旧版矿工、建筑师及扩展、UILib、Compat 与旧拆分运行件，保留配置。\n"
         "把本包 mods 内的全部 JAR 放入实例的 mods 目录。\n"
-        "在 2.9.0-beta-3 之前的版本中，建筑师对 GregTech 的支持限于已识别的普通方块。\n\n"
+        "建筑师支持已识别的 GregTech 普通方块。独立矿石从 2.9.0-beta-1 起支持，机器和管线从 beta-3 起支持。\n"
+        "2.9.0-beta-3 至 RC-2 的 TecTech 末影流体盖板无法单独迁移频道。\n\n"
     )
     write_bundle(combination, files, ROOT / "build/local", instructions)
 
