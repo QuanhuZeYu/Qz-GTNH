@@ -1,4 +1,4 @@
-"""按已审核组合下载、验证并生成 GTNH 补充安装包。"""
+"""从公开组合或工作站联调记录生成 GTNH 补充安装包。"""
 
 import argparse
 import hashlib
@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GITHUB = "https://github.com/QuanhuZeYu"
 REPOSITORIES = {"miner": "Qz-Miner", "uilib": "Qz-UILib", "compat": "Qz-UILib-Compat"}
 VERSION = r"[0-9]+[.][0-9]+[.][0-9]+(?:-[A-Za-z0-9.-]+)?"
+UILIB_LIBRARIES = ("qz_uilib-core-java8.jar", "qz_uilib-font-adapter-java8.jar")
 
 
 def sha256(data):
@@ -28,7 +29,7 @@ def git_output(*arguments):
     return result.returncode, result.stdout, result.stderr
 
 
-def version_info(combination):
+def version_info(combination=None):
     code, top, _ = git_output("rev-parse", "--show-toplevel")
     if code != 0 or Path(top.strip()).resolve() != ROOT:
         raise ValueError("版本需要本仓完整 Git 检出，请先初始化仓库和标签")
@@ -36,21 +37,23 @@ def version_info(combination):
     if code != 0:
         raise ValueError("仓库尚无可构建提交：" + error.strip())
     commit = commit.strip()
-    prefix = f"gtnh-{combination["gtnh"]}-r"
-    code, description, _ = git_output("describe", "--tags", "--long", "--abbrev=12", "--match", prefix + "[0-9]*")
     tag = None
     distance = None
     revision = 0
-    if code == 0:
-        match = re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*)-([0-9]+)-g([0-9a-f]+)", description.strip())
-        if match is None:
-            raise ValueError("组合标签格式无效：" + description.strip())
-        revision = int(match[1])
-        distance = int(match[2])
-        tag = prefix + str(revision)
-        version = tag if distance == 0 else f"{tag}-{distance}-g{match[3]}"
+    if combination is None:
+        version = f"gtnh-local-g{commit[:12]}"
     else:
+        prefix = f"gtnh-{combination['gtnh']}-r"
+        code, description, _ = git_output("describe", "--tags", "--long", "--abbrev=12", "--match", prefix + "[0-9]*")
         version = f"{prefix}0-dev-g{commit[:12]}"
+        if code == 0:
+            match = re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*)-([0-9]+)-g([0-9a-f]+)", description.strip())
+            if match is None:
+                raise ValueError("组合标签格式无效：" + description.strip())
+            revision = int(match[1])
+            distance = int(match[2])
+            tag = prefix + str(revision)
+            version = tag if distance == 0 else f"{tag}-{distance}-g{match[3]}"
     code, status, error = git_output("status", "--porcelain=v1", "-z", "--untracked-files=normal")
     if code != 0:
         raise ValueError("无法读取 Git 工作区状态：" + error.strip())
@@ -170,13 +173,10 @@ def install_files(combination, *, offline):
     for artifact in combination["artifacts"]:
         content = download(artifact, offline=offline)
         if artifact["format"] == "jar":
-            with zipfile.ZipFile(io.BytesIO(content)) as jar:
-                if jar.testzip() is not None:
-                    raise ValueError(f"Jar 内容损坏：{artifact["project"]}")
             add_file(files, "mods/" + asset_name(artifact["project"], artifact["version"]), content)
             continue
         # 复用上游完整安装包；显式约束运行 Jar，许可和其他随包文本一并保留。
-        expected_jars = {f"qz_uilib-{artifact["version"]}.jar", "qz_uilib-core-java8.jar", "qz_uilib-font-adapter-java8.jar"}
+        expected_jars = {f"qz_uilib-{artifact['version']}.jar", *UILIB_LIBRARIES}
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             entries = [entry for entry in archive.infolist() if not entry.is_dir()]
             actual_jars = {entry.filename for entry in entries if entry.filename.lower().endswith(".jar")}
@@ -185,40 +185,109 @@ def install_files(combination, *, offline):
             for entry in entries:
                 destination = ("mods/" if entry.filename in expected_jars else "upstream/uilib/") + entry.filename
                 add_file(files, destination, archive.read(entry))
-    verify_runtime(files, combination)
     return files
 
 
 def verify_runtime(files, combination):
     versions = {a["project"]: a["version"] for a in combination["artifacts"]}
+    compat = asset_name("compat", versions["compat"])
     # Qz-Miner#259：主 Mod 齐全仍可能缺 Core，LWJGL3 binding 则由 Compat 提供。
     required = {
         f"qz_uilib-{versions['uilib']}.jar": "club/heiqi/uilib/UILib.class",
         "qz_uilib-core-java8.jar": "club/heiqi/uilib/ui/scene/text/font/FontTextService.class",
         "qz_uilib-font-adapter-java8.jar": "club/heiqi/uilib/host/font/freetype/NativeFontService.class",
-        f"qz_uilib_compat-{versions['compat']}.jar": "club/heiqi/uilib/host/client/gl/Lwjgl3GlApi.class",
+        compat: "club/heiqi/uilib/host/client/gl/Lwjgl3GlApi.class",
     }
-    for name, class_name in required.items():
-        with zipfile.ZipFile(io.BytesIO(files["mods/" + name])) as jar:
+    jars = {path.removeprefix("mods/"): data for path, data in files.items() if path.startswith("mods/")}
+    missing = required.keys() - jars.keys()
+    if missing:
+        raise ValueError("缺少运行件：" + "、".join(sorted(missing)))
+    for name, data in jars.items():
+        with zipfile.ZipFile(io.BytesIO(data)) as jar:
             if jar.testzip() is not None:
                 raise ValueError(f"运行 Jar 内容损坏：{name}")
-            if class_name not in jar.namelist():
+            class_name = required.get(name)
+            if class_name and class_name not in jar.namelist():
                 raise ValueError(f"运行依赖缺失：{name} 须包含 {class_name}")
+            # Compat 与独立库没有 mcmod.info，已按收据、文件名及所需服务类核对。
+            if combination.get("channel") == "local" and name not in (compat, *UILIB_LIBRARIES):
+                entries = json.loads(jar.read("mcmod.info"))["modList"]
+                if not any(f"{item['modid']}-{item['version']}.jar" == name for item in entries):
+                    raise ValueError(f"运行 Jar 的模组 ID 或版本与安装清单不一致：{name}")
 
 
-def tag_name(combination):
-    return combination["version"]
+def local_combination(paths):
+    from workspace import installations
+
+    targets = json.loads((ROOT / "compatibility.json").read_text(encoding="utf-8"))
+    versions = targets["gtnh"]
+    if (targets["minecraft"] != "1.7.10" or not isinstance(versions, list) or not versions
+            or not all(re.fullmatch(VERSION, v) for v in versions) or len(versions) != len(set(versions))):
+        raise ValueError("请在 compatibility.json 指定不重复的 GTNH 完整版本号")
+    records, receipts = installations(paths)
+    mods = {
+        "minecraft": ("qz_uilib",),
+        "compat": ("qz_uilib_compat",),
+        "miner": ("qz_miner",),
+        "architect-minecraft": ("qz_architect",),
+        "architect-gtnh": ("qz_architect_gtnh", "qz_architect_building"),
+    }
+    files = {}
+    artifacts = []
+    for project, ids in mods.items():
+        record = records[project]
+        if not re.fullmatch(VERSION, record.version):
+            raise ValueError(f"无效的联调版本：{project}")
+        names = [f"{mod}-{record.version}.jar" for mod in ids]
+        if project == "minecraft":
+            # 宿主联调清单还有验证模组及其媒体库，玩家只需同包的 Core 与字体库。
+            names.extend(UILIB_LIBRARIES)
+        members = []
+        for name in names:
+            content = record.jar(name, library=name in UILIB_LIBRARIES)
+            add_file(files, "mods/" + name, content)
+            members.append({"name": name, "sha256": record.files[name]["sha256"]})
+        artifacts.append({"project": "uilib" if project == "minecraft" else project,
+                          "version": record.version, "source": record.source, "files": members})
+    info = version_info()
+    fingerprint = sha256(json.dumps(artifacts, sort_keys=True).encode("utf-8"))[:12]
+    combination = {
+        "schemaVersion": 1, "channel": "local", "minecraft": targets["minecraft"], "gtnh": versions,
+        "version": info["version"] + "-" + fingerprint,
+        "source": {"commit": info["revision"], "dirty": info["dirty"]},
+        "receipts": receipts, "artifacts": artifacts,
+    }
+    return combination, files
 
 
 def build(combination, *, offline):
     files = install_files(combination, offline=offline)
-    manifest = (json.dumps(combination, ensure_ascii=False, indent=2) + chr(10)).encode("utf-8")
-    add_file(files, "combination.json", manifest)
-    add_file(files, "LICENSE", (ROOT / "LICENSE").read_bytes())
     instructions = (
         f"Qz-GTNH / GTNH {combination["gtnh"]} / {combination["version"]}\n\n"
         "备份对应 GTNH 实例，移除旧 Qz-Miner、UILib、Compat 和旧拆分运行件，保留原配置。\n"
         "将本包内容合并到实例的 .minecraft 目录；mods 内的全部 Jar 一起安装，upstream 保留上游说明。\n"
+    )
+    write_bundle(combination, files, ROOT / "build/dist", instructions)
+
+
+def build_local(paths):
+    combination, files = local_combination(paths)
+    instructions = (
+        f"Qz-GTNH 本地开发包 / {combination['version']}\n"
+        f"适配目标：GTNH {'、'.join(combination['gtnh'])}，共用一套文件。\n\n"
+        "关闭游戏和服务端，移出旧版矿工、建筑师及扩展、UILib、Compat 与旧拆分运行件，保留配置。\n"
+        "把本包 mods 内的全部 JAR 放入实例的 mods 目录。\n"
+        "在 2.9.0-beta-3 之前的版本中，建筑师对 GregTech 的支持限于已识别的普通方块。\n\n"
+    )
+    write_bundle(combination, files, ROOT / "build/local", instructions)
+
+
+def write_bundle(combination, files, output, instructions):
+    verify_runtime(files, combination)
+    manifest = (json.dumps(combination, ensure_ascii=False, indent=2) + chr(10)).encode("utf-8")
+    add_file(files, "combination.json", manifest)
+    add_file(files, "LICENSE", (ROOT / "LICENSE").read_bytes())
+    instructions += (
         "必需运行文件（含独立 Core 与字体适配库）：\n"
         + "".join(f"- {name}\n" for name in sorted(files) if name.startswith("mods/"))
         + "\n"
@@ -228,7 +297,6 @@ def build(combination, *, offline):
     add_file(files, "INSTALL.txt", instructions.encode("utf-8"))
     checksums = "".join(f"{sha256(files[name])}  {name}\n" for name in sorted(files))
     add_file(files, "files.sha256", checksums.encode("utf-8"))
-    output = ROOT / "build/dist"
     output.mkdir(parents=True, exist_ok=True)
     basename = combination["version"].replace("gtnh-", "qz-gtnh-", 1)
     result = output / (basename + ".zip")
@@ -249,11 +317,19 @@ def build(combination, *, offline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "build", "version", "verify-release"))
+    parser.add_argument("command", choices=("check", "build", "version", "verify-release", "local"))
     parser.add_argument("--target", default="all", help="GTNH 版本，默认 all")
     parser.add_argument("--expect-tag", help="发布时核对精确 annotated 标签")
     parser.add_argument("--offline", action="store_true", help="只从本地缓存读取并校验制品")
+    parser.add_argument("--records", type=Path, nargs=5, help="本地通用包的五份工作站联调记录绝对路径")
     args = parser.parse_args()
+    if args.command == "local":
+        if not args.records or args.expect_tag is not None or args.target != "all":
+            parser.error("本地通用包需要 --records，不指定单个 GTNH 版本或发布标签")
+        build_local(args.records)
+        return
+    if args.records:
+        parser.error("只有 local 命令可以读取工作站联调记录")
     paths = sorted((ROOT / "combinations").glob("*.json"))
     selected = [p for p in paths if args.target == "all" or p.stem == args.target]
     if not selected or ((args.expect_tag or args.command == "verify-release") and len(selected) != 1):
@@ -266,7 +342,7 @@ def main():
             print("QZ_VERSION=" + combination["version"])
             print("QZ_VERSION_INFO=" + json.dumps(version_info(combination), ensure_ascii=False))
         else:
-            print(f"清单有效：{tag_name(combination)}")
+            print(f"清单有效：{combination['version']}")
         if args.command == "build":
             build(combination, offline=args.offline)
 
@@ -274,5 +350,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except ValueError as error:
+    except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as error:
         raise SystemExit(str(error)) from error

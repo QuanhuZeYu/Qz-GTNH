@@ -6,17 +6,19 @@
 
 看主菜单底部的 GTNH 版本。**只用矿工时，下载对应的组合包即可。** 安装建筑师时，下载主模组和同一行的 UILib、Compat，两个扩展按需选择。
 
+下表只列已发布的文件。[本地通用包](specs/combinations.md#本地通用包)覆盖 GTNH 2.6.0 至 2.9.3 的正式版和[清单所列的预览版](compatibility.json)。切换这些版本时，各模组都能沿用同一份 JAR。
+
 <!-- qz:downloads -->
 
 | GTNH | 模组下载 | UILib 完整包 · Forge 1.7.10 | Compat |
 | --- | --- | --- | --- |
 | 2.9.0 | [矿工组合包 r2](https://github.com/QuanhuZeYu/Qz-GTNH/releases/download/gtnh-2.9.0-r2/qz-gtnh-2.9.0-r2.zip) · [矿工 5.5.1](https://github.com/QuanhuZeYu/Qz-Miner/releases/tag/5.5.1) | [5.0.0-beta5 ZIP](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta5/qz-uilib-minecraft-5.0.0-beta5-1.7.10.zip) | [1.0.0-beta3 JAR](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta3/qz_uilib_compat-1.0.0-beta3.jar) |
-| 2.9.0 | [建筑师 0.1.0-beta2](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta2/qz_architect-0.1.0-beta2.jar) · [工业扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/download/0.1.0-beta2/qz_architect_gtnh-0.1.0-beta2.jar) · [建筑扩展](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/download/0.1.0-beta2/qz_architect_building-0.1.0-beta2.jar) | [5.0.0-beta6 ZIP](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta6/qz-uilib-minecraft-5.0.0-beta6-1.7.10.zip) | [1.0.0-beta4 JAR](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta4/qz_uilib_compat-1.0.0-beta4.jar) |
+| 2.9.0 | [建筑师 0.1.0-beta3](https://github.com/QuanhuZeYu/Qz-Architect-Minecraft/releases/download/0.1.0-beta3/qz_architect-0.1.0-beta3.jar) · [工业扩展 0.1.0-beta2](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/download/0.1.0-beta2/qz_architect_gtnh-0.1.0-beta2.jar) · [建筑扩展 0.1.0-beta2](https://github.com/QuanhuZeYu/Qz-Architect-GTNH/releases/download/0.1.0-beta2/qz_architect_building-0.1.0-beta2.jar) | [5.0.0-beta7 ZIP](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta7/qz-uilib-minecraft-5.0.0-beta7-1.7.10.zip) | [1.0.0-beta4 JAR](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta4/qz_uilib_compat-1.0.0-beta4.jar) |
 | 2.9.0-RC-2 | [矿工组合包 r2](https://github.com/QuanhuZeYu/Qz-GTNH/releases/download/gtnh-2.9.0-RC-2-r2/qz-gtnh-2.9.0-RC-2-r2.zip) · [矿工 5.5.0](https://github.com/QuanhuZeYu/Qz-Miner/releases/tag/5.5.0) | [5.0.0-beta4 ZIP](https://github.com/QuanhuZeYu/Qz-UILib/releases/download/5.0.0-beta4/qz-uilib-minecraft-5.0.0-beta4-1.7.10.zip) | [1.0.0-beta2 JAR](https://github.com/QuanhuZeYu/Qz-UILib-Compat/releases/download/1.0.0-beta2/qz_uilib_compat-1.0.0-beta2.jar) |
 
 <!-- /qz:downloads -->
 
-同时使用两个模组时，先装正式版矿工组合包，再按[建筑师一行](#下载)整套更新运行库，之后请勿用旧组合包覆盖。
+同时使用两个模组时，先装正式版矿工组合包，再按[建筑师一行](#下载)整套更新运行库。主模组与扩展分别按表中版本安装。
 
 ## 矿工组合包
 

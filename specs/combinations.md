@@ -4,8 +4,8 @@ Qz-GTNH 是 Qz 生态面向 GTNH 的统一安装入口，按 GTNH 版本提供 Q
 
 ## 范围
 
-- 初始目标为 GTNH `2.9.0-RC-2` 与 `2.9.0`，Minecraft `1.7.10`。
-- 当前组合包含 Qz-Miner、Qz-UILib 必需运行件、Qz-UILib-Compat，消费上游公开 Release。
+- 公开组合面向 GTNH `2.9.0-RC-2` 与 `2.9.0`，包含矿工、UILib 及 Compat，消费上游公开 Release。
+- 本地通用包另含建筑师及两个扩展，所有[适配目标](../compatibility.json)共用同一套 Minecraft 1.7.10 运行件。
 - 采用 Python 3.12+ 标准库完成下载、校验与 ZIP 打包。
 - 自有代码采用 MIT；上游及第三方许可随安装包保留。
 
@@ -16,6 +16,20 @@ Qz-GTNH 是 Qz 生态面向 GTNH 的统一安装入口，按 GTNH 版本提供 Q
 `tools/bundle.py` 从 Git 派生构建版本并输出对应 ZIP。标签后的提交、未打标签和未提交修改使用开发版本；未提交修改带内容指纹。下载及缓存均核对 SHA256；清单字段、下载失败、摘要不符、归档路径越界或输出冲突使构建失败。ZIP 包含 `mods/`、带构建版本和源码提交的组合清单、逐文件摘要与安装说明，文件顺序和时间戳固定。
 
 安装包仅补充选定 GTNH 实例。使用者备份实例，移除旧 Qz-Miner、UILib、Compat 及旧拆分运行件后，将内容合并到实例目录；保留整合包的 Java 与 UniMixins 等运行依赖。客户端与服务端使用同一组合。
+
+## 本地通用包
+
+同一套文件适用于 2.6.0 至 2.9.3 的正式版，以及 2.7.0-beta-4、2.9.0-beta-1 至 beta-3、2.9.0-RC-1 和 RC-2。保留各整合包自带的 UniMixins 和渲染组件。
+
+矿工按所在版本的掉落规则采集。建筑师在 2.9.0-beta-3 之前仅还原已识别的 GregTech 普通方块。从 beta-3 起还能还原已适配的机器、管线和矿石。跨版本施工时，目标端缺少的部件会在扣料前列为能力缺口。
+
+在 Qz 工作站运行 `qz dev gtnh`。已有联调记录时，也可在本仓直接打包，传入工作站 `build/qz/records/` 下五份 JSON 的绝对路径，顺序不限。
+
+```text
+python tools/bundle.py local --records <minecraft> <compat> <miner> <architect-minecraft> <architect-gtnh>
+```
+
+同组的消费者与宿主必须使用相同的发布收据。打包器校验冻结清单和运行件摘要，只选 UILib 宿主、Core、字体库、Compat、矿工、建筑师及工业和建筑扩展。输出写入 `build/local/`，含 ZIP、来源清单及 SHA256。换 GTNH 版本无需换包。开发包不接受发布标签。
 
 ## 发布
 
@@ -43,4 +57,4 @@ python tools/bundle.py build --target 2.9.0-RC-2
 
 ## 首页下载表
 
-确认附件公开后，更新[安装组合](../installations.json)，运行 `python tools/guide.py`。矿工及运行库版本从指定标签的组合清单读取，建筑师主模组和两个扩展共用同一版本。用 `python tools/guide.py --check` 在本地核对首页，需检出对应标签。
+确认附件公开后，更新[安装组合](../installations.json)，运行 `python tools/guide.py`。矿工及运行库版本从指定标签的组合清单读取，建筑师主模组与扩展分别指定版本。用 `python tools/guide.py --check` 在本地核对首页，需检出对应标签。

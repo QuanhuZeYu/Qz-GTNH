@@ -31,14 +31,14 @@ def bundle_row(tag):
 
 
 def architect_row(entry):
-    target, version = entry["gtnh"], entry["version"]
-    if not re.fullmatch(VERSION, target) or not re.fullmatch(VERSION, version):
-        raise ValueError("请指定建筑师和 GTNH 的精确版本")
+    target, version, extension = entry["gtnh"], entry["version"], entry["extensions"]
+    if not all(re.fullmatch(VERSION, value) for value in (target, version, extension)):
+        raise ValueError("请指定建筑师、内容扩展和 GTNH 的精确版本")
     host = f"{GITHUB}/Qz-Architect-Minecraft/releases/download/{version}"
-    extensions = f"{GITHUB}/Qz-Architect-GTNH/releases/download/{version}"
+    extensions = f"{GITHUB}/Qz-Architect-GTNH/releases/download/{extension}"
     links = (f"[建筑师 {version}]({host}/qz_architect-{version}.jar)"
-             f" · [工业扩展]({extensions}/qz_architect_gtnh-{version}.jar)"
-             f" · [建筑扩展]({extensions}/qz_architect_building-{version}.jar)")
+             f" · [工业扩展 {extension}]({extensions}/qz_architect_gtnh-{extension}.jar)"
+             f" · [建筑扩展 {extension}]({extensions}/qz_architect_building-{extension}.jar)")
     return target, links, entry
 
 
